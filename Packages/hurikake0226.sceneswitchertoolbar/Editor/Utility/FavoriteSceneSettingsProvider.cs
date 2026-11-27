@@ -1,46 +1,81 @@
 #if UNITY_EDITOR
-using UnityEditor;
+using System;
 using System.Linq;
+using UnityEditor;
 
 namespace SceneSwitcherToolbar
 {
-    public static class FavoriteSceneSettingsProvider
+    [Serializable]
+    internal sealed class FavoritePreset
     {
-        private const string LastUsedKey = "SceneSwitcher.LastFavoriteSettings";
+        public string name;
+        public FavoriteScene[] favoriteScenes = Array.Empty<FavoriteScene>();
+    }
 
-        public static FavoriteSceneSettings LoadCurrent()
+    [Serializable]
+    internal sealed class FavoriteScene
+    {
+        public string favoriteName;
+        public FavoriteSceneReference activeScene;
+        public FavoriteSceneReference[] additiveScene;
+    }
+
+    [Serializable]
+    internal struct FavoriteSceneReference
+    {
+        public string guid;
+
+        public string GetPath()
         {
-            string path = EditorUserSettings.GetConfigValue(LastUsedKey);
-            if (!string.IsNullOrEmpty(path))
+            return string.IsNullOrEmpty(guid) ? string.Empty : AssetDatabase.GUIDToAssetPath(guid);
+        }
+
+        public static FavoriteSceneReference FromAsset(SceneAsset scene)
+        {
+            return new FavoriteSceneReference
+            {
+                guid = scene == null ? string.Empty : AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(scene))
+            };
+        }
+    }
+
+    internal static class FavoriteSceneSettingsProvider
+    {
+        private const string LegacySelectionKey = "SceneSwitcher.LastFavoriteSettings";
+
+        public static FavoritePreset LoadCurrent()
+        {
+            var settings = SceneSwitcherSettingsStore.Current;
+            return settings == null || settings.currentFavoritePreset < 0
+                ? null
+                : settings.favoritePresets[settings.currentFavoritePreset];
+        }
+
+        internal static void ImportLegacy(SceneSwitcherSettings settings)
+        {
+            string selectedPath = EditorUserSettings.GetConfigValue(LegacySelectionKey);
+            foreach (string path in AssetDatabase.FindAssets("t:FavoriteSceneSettings").Select(AssetDatabase.GUIDToAssetPath))
             {
                 var asset = AssetDatabase.LoadAssetAtPath<FavoriteSceneSettings>(path);
-                if (asset != null)
-                    return asset;
+                if (asset == null) continue;
+
+                if (settings.currentFavoritePreset == -1 || path == selectedPath)
+                    settings.currentFavoritePreset = settings.favoritePresets.Count;
+
+                settings.favoritePresets.Add(new FavoritePreset
+                {
+                    name = asset.name,
+                    favoriteScenes = (asset.favoriteScenes ?? Array.Empty<FavoriteSceneSettingsSave>())
+                        .Where(favorite => favorite != null)
+                        .Select(favorite => new FavoriteScene
+                        {
+                            favoriteName = favorite.favoriteName,
+                            activeScene = FavoriteSceneReference.FromAsset(favorite.activeScene),
+                            additiveScene = (favorite.additiveScene ?? Array.Empty<SceneAsset>())
+                                .Select(FavoriteSceneReference.FromAsset).ToArray()
+                        }).ToArray()
+                });
             }
-
-            // フォールバック：最初に見つかったもの
-            return FindAll().FirstOrDefault();
-        }
-
-        public static void SetCurrent(FavoriteSceneSettings settings)
-        {
-            if (settings == null)
-                return;
-
-            string path = AssetDatabase.GetAssetPath(settings);
-            EditorUserSettings.SetConfigValue(LastUsedKey, path);
-        }
-
-        public static FavoriteSceneSettings[] FindAll()
-        {
-            return AssetDatabase
-                .FindAssets("t:FavoriteSceneSettings")
-                .Select(guid =>
-                    AssetDatabase.LoadAssetAtPath<FavoriteSceneSettings>(
-                        AssetDatabase.GUIDToAssetPath(guid)
-                    ))
-                .Where(a => a != null)
-                .ToArray();
         }
     }
 }

@@ -22,39 +22,32 @@ public static class SceneInspectorExtension
     {
         if (!(editor.target is SceneAsset scene)) return;
 
-        var entry = SceneDatabaseUtility.GetOrCreateEntry(scene);
+        var entry = SceneDatabaseUtility.FindOrDescribeScene(scene);
 
         EditorGUI.BeginChangeCheck();
 
         GUILayout.Space(4);
         EditorGUILayout.BeginHorizontal();
 
-        entry.sceneSwitch = EditorGUILayout.ToggleLeft(
+        bool sceneSwitch = EditorGUILayout.ToggleLeft(
             "Scene Switch",
             entry.sceneSwitch,
             GUILayout.Width(95)
         );
 
-        if (!entry.sceneSwitch)
-        {
-            entry.mode = (int)SceneType.Default;
-        }
-
-        EditorGUI.BeginDisabledGroup(!entry.sceneSwitch);
+        EditorGUI.BeginDisabledGroup(!sceneSwitch);
 
         var currentMode = (SceneType)EditorGUILayout.EnumPopup(
-            (SceneType)entry.mode,
+            sceneSwitch ? (SceneType)entry.mode : SceneType.Default,
             GUILayout.ExpandWidth(true)
         );
-
-        entry.mode = (int)currentMode;
 
         EditorGUI.EndDisabledGroup();
         EditorGUILayout.EndHorizontal();
 
         if (EditorGUI.EndChangeCheck())
         {
-            EditorUtility.SetDirty(SceneDatabaseUtility.GetDatabase());
+            SceneDatabaseUtility.SaveEntry(entry.guid, scene.name, sceneSwitch, currentMode);
         }
     }
 }

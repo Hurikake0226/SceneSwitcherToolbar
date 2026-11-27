@@ -30,9 +30,9 @@ namespace SceneSwitcherToolbar
         public static List<ConfiguredSceneData> GetConfiguredScenes()
         {
             SceneAssetData[] scenes = GetAllProjectScenes();
-            SceneDatabase database = SceneDatabaseUtility.GetDatabase();
+            var database = SceneDatabaseUtility.GetDatabase();
 
-            var entriesByGuid = database.scenes
+            var entriesByGuid = database?.scenes
                 .Where(entry => !string.IsNullOrEmpty(entry.guid))
                 .GroupBy(entry => entry.guid)
                 .ToDictionary(group => group.Key, group => group.First());
@@ -42,23 +42,16 @@ namespace SceneSwitcherToolbar
             foreach (var scene in scenes)
             {
                 string guid = AssetDatabase.AssetPathToGUID(scene.path);
-                if (!entriesByGuid.TryGetValue(guid, out var entry))
-                {
-                    entry = new SceneEntry { guid = guid };
-                    database.scenes.Add(entry);
-                    entriesByGuid.Add(guid, entry);
-                }
-
-                entry.sceneName = scene.name;
+                SceneEntry entry = null;
+                entriesByGuid?.TryGetValue(guid, out entry);
 
                 result.Add(new ConfiguredSceneData
                 {
                     assetData = scene,
-                    entry = entry
+                    entry = entry ?? new SceneEntry { guid = guid, sceneName = scene.name }
                 });
             }
 
-            EditorUtility.SetDirty(database);
             return result;
         }
 

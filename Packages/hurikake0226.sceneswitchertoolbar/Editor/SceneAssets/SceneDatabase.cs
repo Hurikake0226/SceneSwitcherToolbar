@@ -3,7 +3,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-[CreateAssetMenu(menuName = "Scene/Scene Database")]
+// Retain the original script identity so existing .asset files can be migrated.
 public class SceneDatabase : ScriptableObject
 {
     public List<SceneEntry> scenes = new List<SceneEntry>();

@@ -2,7 +2,6 @@
 using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
-using SceneSwitcherToolbar.FavoriteSettingWindow;
 
 namespace SceneSwitcherToolbar.DropDownMenu.Menus
 {
@@ -11,12 +10,11 @@ namespace SceneSwitcherToolbar.DropDownMenu.Menus
         public static void Build(GenericMenu menu)
         {
             var settings = FavoriteSceneSettingsProvider.LoadCurrent();
-            if (settings == null || settings.favoriteScenes == null)
-                return;
+            if (settings == null) return;
 
             foreach (var favorite in settings.favoriteScenes)
             {
-                if (favorite?.activeScene == null)
+                if (favorite == null || string.IsNullOrEmpty(favorite.activeScene.GetPath()))
                     continue;
 
                 menu.AddItem(
@@ -27,35 +25,22 @@ namespace SceneSwitcherToolbar.DropDownMenu.Menus
             }
         }
 
-
-        private static void OpenScene(FavoriteSceneSettingsSave favorite)
+        private static void OpenScene(FavoriteScene favorite)
         {
-            if (favorite.activeScene == null)
+            string activePath = favorite.activeScene.GetPath();
+            if (string.IsNullOrEmpty(activePath) || !EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                 return;
 
-            // 保存確認
-            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-                return;
+            EditorSceneManager.OpenScene(activePath, OpenSceneMode.Single);
 
-            // Active Scene
-            EditorSceneManager.OpenScene(
-                AssetDatabase.GetAssetPath(favorite.activeScene),
-                OpenSceneMode.Single
-            );
-
-            // Additive Scenes
             if (favorite.additiveScene == null)
                 return;
 
             foreach (var scene in favorite.additiveScene)
             {
-                if (scene == null)
-                    continue;
-
-                EditorSceneManager.OpenScene(
-                    AssetDatabase.GetAssetPath(scene),
-                    OpenSceneMode.Additive
-                );
+                string path = scene.GetPath();
+                if (!string.IsNullOrEmpty(path))
+                    EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
             }
         }
     }

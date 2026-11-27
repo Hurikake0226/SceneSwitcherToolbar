@@ -1,28 +1,41 @@
 #if UNITY_EDITOR
+using System;
+using System.IO;
 using System.Linq;
+using SceneSwitcherToolbar;
 using UnityEditor;
 
 public class SceneDatabaseCleanup : AssetPostprocessor
 {
-    static void OnPostprocessAllAssets(
-        string[] imported,
-        string[] deleted,
-        string[] moved,
-        string[] movedFrom)
+    static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
     {
-        if (!SceneDatabaseUtility.TryGetDatabase(out var database)) return;
+        bool sceneDeleted = deleted.Any(IsScenePath);
+        var renamedScenes = moved.Where(IsScenePath)
+            .ToDictionary(AssetDatabase.AssetPathToGUID, Path.GetFileNameWithoutExtension);
 
-        var validGuids = AssetDatabase.FindAssets("t:Scene")
-            .Select(guid => guid)
-            .ToHashSet();
+        if (!sceneDeleted && renamedScenes.Count == 0) return;
 
-        int before = database.scenes.Count;
-        database.scenes.RemoveAll(entry => !validGuids.Contains(entry.guid));
-
-        if (database.scenes.Count != before)
+        var validGuids = sceneDeleted ? AssetDatabase.FindAssets("t:Scene").ToHashSet() : null;
+        SceneSwitcherSettingsStore.Update(settings =>
         {
-            EditorUtility.SetDirty(database);
-        }
+            bool changed = false;
+            foreach (var database in settings.databases)
+            {
+                if (validGuids != null && database.scenes.RemoveAll(entry => !validGuids.Contains(entry.guid)) > 0)
+                    changed = true;
+
+                foreach (var entry in database.scenes)
+                {
+                    if (!renamedScenes.TryGetValue(entry.guid, out string name) || entry.sceneName == name) continue;
+                    entry.sceneName = name;
+                    changed = true;
+                }
+            }
+
+            return changed;
+        });
     }
+
+    private static bool IsScenePath(string path) => path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase);
 }
 #endif

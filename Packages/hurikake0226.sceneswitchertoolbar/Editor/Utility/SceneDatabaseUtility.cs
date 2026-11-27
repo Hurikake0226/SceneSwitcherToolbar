@@ -1,169 +1,75 @@
 #if UNITY_EDITOR
-using System.IO;
+using System;
+using System.Collections.Generic;
 using System.Linq;
+using SceneSwitcherToolbar;
 using UnityEditor;
-using UnityEngine;
+
+[Serializable]
+internal sealed class SceneDatabaseData
+{
+    public string name;
+    public List<SceneEntry> scenes = new List<SceneEntry>();
+}
 
 public static class SceneDatabaseUtility
 {
-    private const string PrefKey = "SceneSwitcher_DB_PATH";
-    private const string DefaultPath = "Assets/SceneSwitcher/SceneDatabase.asset";
+    private const string LegacyPathKey = "SceneSwitcher_DB_PATH";
+    private const string DefaultName = "SceneDatabase";
 
-    public static SceneDatabase GetDatabase()
+    internal static SceneDatabaseData GetDatabase()
     {
-        string path = ResolveDatabasePath(promptIfMissing: true);
-        return LoadOrCreateDatabase(path);
+        var settings = SceneSwitcherSettingsStore.Current;
+        return settings?.databases[settings.currentDatabase];
     }
 
-    public static bool TryGetDatabase(out SceneDatabase database)
-    {
-        string path = ResolveDatabasePath(promptIfMissing: false);
-        database = string.IsNullOrEmpty(path)
-            ? null
-            : AssetDatabase.LoadAssetAtPath<SceneDatabase>(path);
+    public static string GetCurrentDatabasePath() => SceneSwitcherSettingsStore.FilePath;
 
-        return database != null;
+    internal static SceneEntry FindOrDescribeScene(SceneAsset scene)
+    {
+        string guid = AssetDatabase.AssetPathToGUID(AssetDatabase.GetAssetPath(scene));
+        return GetDatabase()?.scenes.Find(entry => entry.guid == guid)
+            ?? new SceneEntry { guid = guid, sceneName = scene.name };
     }
 
-    public static string GetCurrentDatabasePath()
+    internal static void SaveEntry(string guid, string sceneName, bool enabled, SceneType mode)
     {
-        var database = GetDatabase();
-        return AssetDatabase.GetAssetPath(database);
-    }
-
-    public static void SetDatabase(SceneDatabase database)
-    {
-        if (database == null) return;
-
-        SetDatabasePath(AssetDatabase.GetAssetPath(database));
-    }
-
-    public static SceneDatabase CreateDatabaseAt(string path)
-    {
-        if (string.IsNullOrEmpty(path)) return null;
-
-        path = NormalizeAssetPath(path);
-        var existing = AssetDatabase.LoadAssetAtPath<SceneDatabase>(path);
-        if (existing != null)
+        SceneSwitcherSettingsStore.Update(settings =>
         {
-            SetDatabasePath(path);
-            return existing;
+            var scenes = settings.databases[settings.currentDatabase].scenes;
+            var entry = scenes.Find(item => item.guid == guid);
+            if (entry == null)
+            {
+                entry = new SceneEntry { guid = guid };
+                scenes.Add(entry);
+            }
+
+            entry.sceneName = sceneName;
+            entry.sceneSwitch = enabled;
+            entry.mode = (int)mode;
+            return true;
+        });
+    }
+
+    internal static void ImportLegacy(SceneSwitcherSettings settings)
+    {
+        string selectedPath = EditorPrefs.GetString(LegacyPathKey, "").Replace('\\', '/');
+        foreach (string path in AssetDatabase.FindAssets("t:SceneDatabase")
+                     .Select(AssetDatabase.GUIDToAssetPath).OrderBy(path => path, StringComparer.Ordinal))
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<SceneDatabase>(path);
+            if (asset == null) continue;
+
+            if (path == selectedPath) settings.currentDatabase = settings.databases.Count;
+            settings.databases.Add(new SceneDatabaseData
+            {
+                name = asset.name,
+                scenes = asset.scenes ?? new List<SceneEntry>()
+            });
         }
 
-        var database = LoadOrCreateDatabase(path);
-        SetDatabasePath(path);
-        return database;
-    }
-
-    public static void SetDatabasePath(string newPath)
-    {
-        if (string.IsNullOrEmpty(newPath)) return;
-
-        newPath = NormalizeAssetPath(newPath);
-        if (!newPath.StartsWith("Assets/") || Path.GetExtension(newPath) != ".asset")
-        {
-            Debug.LogWarning($"SceneDatabase path must be an .asset under Assets: {newPath}");
-            return;
-        }
-
-        EditorPrefs.SetString(PrefKey, newPath);
-    }
-
-    public static SceneEntry GetOrCreateEntry(SceneAsset scene)
-    {
-        var database = GetDatabase();
-
-        string path = AssetDatabase.GetAssetPath(scene);
-        string guid = AssetDatabase.AssetPathToGUID(path);
-
-        var entry = database.scenes.FirstOrDefault(s => s.guid == guid);
-        if (entry == null)
-        {
-            entry = new SceneEntry { guid = guid };
-            database.scenes.Add(entry);
-        }
-
-        entry.sceneName = scene.name;
-        EditorUtility.SetDirty(database);
-
-        return entry;
-    }
-
-    private static string ResolveDatabasePath(bool promptIfMissing)
-    {
-        string savedPath = NormalizeAssetPath(EditorPrefs.GetString(PrefKey, ""));
-        if (AssetDatabase.LoadAssetAtPath<SceneDatabase>(savedPath) != null)
-        {
-            return savedPath;
-        }
-
-        string foundPath = FindFirstDatabasePath();
-        if (!string.IsNullOrEmpty(foundPath))
-        {
-            EditorPrefs.SetString(PrefKey, foundPath);
-            return foundPath;
-        }
-
-        if (!promptIfMissing) return null;
-
-        string selectedPath = EditorUtility.SaveFilePanelInProject(
-            "Create Scene Database",
-            "SceneDatabase",
-            "asset",
-            "Choose location for Scene Database"
-        );
-
-        string path = string.IsNullOrEmpty(selectedPath) ? DefaultPath : selectedPath;
-        path = NormalizeAssetPath(path);
-        EditorPrefs.SetString(PrefKey, path);
-        return path;
-    }
-
-    private static SceneDatabase LoadOrCreateDatabase(string path)
-    {
-        var database = AssetDatabase.LoadAssetAtPath<SceneDatabase>(path);
-        if (database != null) return database;
-
-        CreateFolderRecursive(Path.GetDirectoryName(path));
-
-        database = ScriptableObject.CreateInstance<SceneDatabase>();
-        AssetDatabase.CreateAsset(database, path);
-        AssetDatabase.SaveAssets();
-        AssetDatabase.Refresh();
-
-        return database;
-    }
-
-    private static string FindFirstDatabasePath()
-    {
-        return AssetDatabase.FindAssets("t:SceneDatabase")
-            .Select(AssetDatabase.GUIDToAssetPath)
-            .Where(path => AssetDatabase.LoadAssetAtPath<SceneDatabase>(path) != null)
-            .OrderBy(path => path)
-            .FirstOrDefault();
-    }
-
-    private static string NormalizeAssetPath(string path)
-    {
-        return string.IsNullOrEmpty(path)
-            ? path
-            : path.Replace('\\', '/');
-    }
-
-    private static void CreateFolderRecursive(string folderPath)
-    {
-        folderPath = NormalizeAssetPath(folderPath);
-
-        if (string.IsNullOrEmpty(folderPath) || folderPath == "Assets") return;
-        if (AssetDatabase.IsValidFolder(folderPath)) return;
-
-        string parent = NormalizeAssetPath(Path.GetDirectoryName(folderPath));
-        if (!AssetDatabase.IsValidFolder(parent))
-        {
-            CreateFolderRecursive(parent);
-        }
-
-        AssetDatabase.CreateFolder(parent, Path.GetFileName(folderPath));
+        if (settings.databases.Count == 0)
+            settings.databases.Add(new SceneDatabaseData { name = DefaultName });
     }
 }
 #endif

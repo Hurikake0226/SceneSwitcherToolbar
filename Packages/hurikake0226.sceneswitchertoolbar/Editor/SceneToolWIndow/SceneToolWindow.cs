@@ -1,30 +1,19 @@
 #if UNITY_EDITOR
-using SceneSwitcherToolbar;
 using System.Linq;
+using SceneSwitcherToolbar;
+using SceneSwitcherToolbar.FavoriteSettingWindow;
 using UnityEditor;
 using UnityEngine;
 
 public class SceneToolWindow : EditorWindow
 {
-    private const float LEFT_WIDTH = 180f;
+    private const float LeftWidth = 180f;
+    private readonly string[] _menus = { "Scene Database", "Favorite Presets" };
+    private readonly FavoritePresetGUI _presets = new FavoritePresetGUI();
 
     private int _menuIndex;
-
-    private readonly string[] _menus =
-    {
-        "Scene Database",
-        "Favorite Presets"
-    };
-
-    // ===== Scene DB =====
     private Vector2 _sceneScroll;
     private bool _showOnlyEnabled;
-
-    // ===== Favorite =====
-    private Vector2 _favoriteScroll;
-    private FavoriteSceneSettings _current;
-    private SerializedObject _serializedObject;
-    private SerializedProperty _favoriteScenesProp;
 
     [MenuItem("Tools/SceneSwitcherToolbar/Scene Tool")]
     public static void Open()
@@ -32,306 +21,132 @@ public class SceneToolWindow : EditorWindow
         GetWindow<SceneToolWindow>("Scene Tool");
     }
 
-    private void OnEnable()
-    {
-        LoadCurrentPreset();
-    }
-
-    void LoadCurrentPreset()
-    {
-        _current = FavoriteSceneSettingsProvider.LoadCurrent();
-        Bind();
-    }
-
-    void Bind()
-    {
-        if (_current == null) return;
-
-        _serializedObject = new SerializedObject(_current);
-        _favoriteScenesProp = _serializedObject.FindProperty("favoriteScenes");
-    }
-
     private void OnGUI()
     {
         EditorGUILayout.BeginHorizontal();
 
         DrawMenu();
-        DrawDetail();
+        EditorGUILayout.BeginVertical();
+        if (_menuIndex == 0)
+            DrawSceneDatabase();
+        else
+            _presets.Draw();
+        EditorGUILayout.EndVertical();
 
         EditorGUILayout.EndHorizontal();
     }
 
-    // =========================
-    // LEFT MENU
-    // =========================
-    void DrawMenu()
+    private void OnDisable()
     {
-        EditorGUILayout.BeginVertical(GUILayout.Width(LEFT_WIDTH));
+        _presets.Dispose();
+    }
 
+    private void DrawMenu()
+    {
+        EditorGUILayout.BeginVertical(GUILayout.Width(LeftWidth));
         GUILayout.Space(5);
 
         for (int i = 0; i < _menus.Length; i++)
         {
-            bool selected = _menuIndex == i;
-
-            if (GUILayout.Toggle(selected, _menus[i], "Button"))
-            {
+            if (GUILayout.Toggle(_menuIndex == i, _menus[i], "Button"))
                 _menuIndex = i;
-            }
         }
 
         GUILayout.FlexibleSpace();
-
         EditorGUILayout.EndVertical();
     }
 
-    // =========================
-    // RIGHT DETAIL
-    // =========================
-    void DrawDetail()
+    private void DrawSceneDatabase()
     {
-        EditorGUILayout.BeginVertical();
+        var settings = SceneSwitcherSettingsStore.Current;
+        EditorGUILayout.LabelField("Path", SceneDatabaseUtility.GetCurrentDatabasePath(), EditorStyles.miniLabel);
+        if (SceneSwitcherSettingsStore.Error != null)
+            EditorGUILayout.HelpBox(SceneSwitcherSettingsStore.Error, MessageType.Error);
+        if (settings == null) return;
 
-        switch (_menuIndex)
-        {
-            case 0:
-                DrawSceneDatabase();
-                break;
+        DrawDatabaseSelector(settings);
 
-            case 1:
-                DrawFavoritePresets();
-                break;
-        }
-
-        EditorGUILayout.EndVertical();
-    }
-
-    // =========================
-    // Scene Database
-    // =========================
-    void DrawSceneDatabase()
-    {
-        var configuredScenes = SceneSwitcherUtility.GetConfiguredScenes();
-        var dbAsset = SceneDatabaseUtility.GetDatabase();
-
-        DrawSceneDatabaseSelector(dbAsset);
-        DrawSceneToolbar();
+        EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
+        _showOnlyEnabled = GUILayout.Toggle(_showOnlyEnabled, "Enabled Only", EditorStyles.toolbarButton);
+        GUILayout.FlexibleSpace();
+        EditorGUILayout.EndHorizontal();
 
         _sceneScroll = EditorGUILayout.BeginScrollView(_sceneScroll);
-
-        foreach (var sceneData in configuredScenes)
+        foreach (var sceneData in SceneSwitcherUtility.GetConfiguredScenes())
         {
-            if (sceneData.entry == null) continue;
+            if (_showOnlyEnabled && !sceneData.IsSwitchEnabled) continue;
 
             var scene = AssetDatabase.LoadAssetAtPath<SceneAsset>(sceneData.assetData.path);
-            if (scene == null) continue;
-
-            if (_showOnlyEnabled && !sceneData.entry.sceneSwitch) continue;
-
-            DrawSceneRow(sceneData.entry, scene);
+            if (scene != null) DrawSceneRow(sceneData.entry, scene);
         }
-
         EditorGUILayout.EndScrollView();
-
-        if (GUI.changed)
-        {
-            EditorUtility.SetDirty(dbAsset);
-        }
     }
 
-    void DrawSceneToolbar()
-    {
-        EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
-
-        _showOnlyEnabled = GUILayout.Toggle(_showOnlyEnabled, "Enabled Only", EditorStyles.toolbarButton);
-
-        GUILayout.FlexibleSpace();
-
-        if (GUILayout.Button("Refresh", EditorStyles.toolbarButton))
-        {
-            RefreshDatabase();
-        }
-
-        EditorGUILayout.EndHorizontal();
-    }
-
-    void DrawSceneDatabaseSelector(SceneDatabase currentDatabase)
+    private static void DrawDatabaseSelector(SceneSwitcherSettings settings)
     {
         EditorGUILayout.BeginHorizontal();
 
-        EditorGUI.BeginChangeCheck();
-        var selectedDatabase = (SceneDatabase)EditorGUILayout.ObjectField(
-            "Database",
-            currentDatabase,
-            typeof(SceneDatabase),
-            false
-        );
+        int index = EditorGUILayout.Popup("Database", settings.currentDatabase,
+            settings.databases.Select(database => database.name).ToArray());
 
-        if (EditorGUI.EndChangeCheck())
+        if (index >= 0 && index != settings.currentDatabase)
         {
-            SceneDatabaseUtility.SetDatabase(selectedDatabase);
-            GUI.changed = true;
-        }
-
-        if (GUILayout.Button("Select", GUILayout.Width(60)))
-        {
-            Selection.activeObject = currentDatabase;
+            SceneSwitcherSettingsStore.Update(updated =>
+            {
+                updated.currentDatabase = index;
+                return true;
+            });
         }
 
         if (GUILayout.Button("New", GUILayout.Width(60)))
         {
-            CreateNewDatabase();
+            SceneSwitcherSettingsStore.Update(updated =>
+            {
+                int number = updated.databases.Count + 1;
+                string name;
+                do { name = $"SceneDatabase {number++}"; }
+                while (updated.databases.Any(database => database.name == name));
+
+                updated.currentDatabase = updated.databases.Count;
+                updated.databases.Add(new SceneDatabaseData { name = name });
+                return true;
+            });
         }
 
         EditorGUILayout.EndHorizontal();
 
-        string path = currentDatabase == null
-            ? "None"
-            : AssetDatabase.GetAssetPath(currentDatabase);
-
-        EditorGUILayout.LabelField("Path", path, EditorStyles.miniLabel);
-        GUILayout.Space(4);
+        var database = SceneDatabaseUtility.GetDatabase();
+        string databaseName = EditorGUILayout.DelayedTextField("Name", database.name).Trim();
+        if (!string.IsNullOrEmpty(databaseName) && databaseName != database.name)
+        {
+            SceneSwitcherSettingsStore.Update(updated =>
+            {
+                updated.databases[updated.currentDatabase].name = databaseName;
+                return true;
+            });
+        }
     }
 
-    void DrawSceneRow(SceneEntry entry, SceneAsset scene)
+    private static void DrawSceneRow(SceneEntry entry, SceneAsset scene)
     {
         EditorGUILayout.BeginHorizontal();
 
         if (GUILayout.Button(scene.name, GUILayout.Width(200)))
-        {
             Selection.activeObject = scene;
-        }
 
-        entry.sceneSwitch = EditorGUILayout.Toggle(entry.sceneSwitch, GUILayout.Width(20));
-
-        if (!entry.sceneSwitch)
+        EditorGUI.BeginChangeCheck();
+        bool sceneSwitch = EditorGUILayout.Toggle(entry.sceneSwitch, GUILayout.Width(20));
+        SceneType mode;
+        using (new EditorGUI.DisabledScope(!sceneSwitch))
         {
-            entry.mode = (int)SceneType.Default;
+            mode = (SceneType)EditorGUILayout.EnumPopup(
+                sceneSwitch ? (SceneType)entry.mode : SceneType.Default,
+                GUILayout.Width(100));
         }
-
-        EditorGUI.BeginDisabledGroup(!entry.sceneSwitch);
-
-        SceneType currentMode = (SceneType)EditorGUILayout.EnumPopup(
-            (SceneType)entry.mode,
-            GUILayout.Width(100)
-        );
-
-        entry.mode = (int)currentMode;
-
-        EditorGUI.EndDisabledGroup();
+        if (EditorGUI.EndChangeCheck())
+            SceneDatabaseUtility.SaveEntry(entry.guid, scene.name, sceneSwitch, mode);
 
         EditorGUILayout.EndHorizontal();
-    }
-
-    void RefreshDatabase()
-    {
-        var db = SceneDatabaseUtility.GetDatabase();
-        var allSceneGuids = AssetDatabase.FindAssets("t:Scene");
-
-        foreach (var guid in allSceneGuids)
-        {
-            if (!db.scenes.Any(s => s.guid == guid))
-            {
-                db.scenes.Add(new SceneEntry { guid = guid });
-            }
-        }
-
-        EditorUtility.SetDirty(db);
-    }
-
-    void CreateNewDatabase()
-    {
-        string path = EditorUtility.SaveFilePanelInProject(
-            "Create Scene Database",
-            "SceneDatabase",
-            "asset",
-            "Choose location for Scene Database"
-        );
-
-        if (string.IsNullOrEmpty(path)) return;
-
-        var database = SceneDatabaseUtility.CreateDatabaseAt(path);
-        Selection.activeObject = database;
-        RefreshDatabase();
-    }
-
-    // =========================
-    // Favorite Presets
-    // =========================
-    void DrawFavoritePresets()
-    {
-        var all = FavoriteSceneSettingsProvider.FindAll();
-
-        EditorGUILayout.BeginHorizontal();
-
-        int index = System.Array.IndexOf(all, _current);
-
-        int newIndex = EditorGUILayout.Popup(
-            "Preset",
-            Mathf.Max(index, 0),
-            System.Array.ConvertAll(all, a => a.name)
-        );
-
-        if (newIndex != index && newIndex >= 0 && newIndex < all.Length)
-        {
-            _current = all[newIndex];
-            FavoriteSceneSettingsProvider.SetCurrent(_current);
-            Bind();
-        }
-
-        if (GUILayout.Button("Select", GUILayout.Width(60)))
-        {
-            if (_current != null)
-                Selection.activeObject = _current;
-        }
-
-        if (GUILayout.Button("New", GUILayout.Width(60)))
-        {
-            CreateNewPreset();
-        }
-
-        EditorGUILayout.EndHorizontal();
-
-        GUILayout.Space(10);
-
-        if (_current == null)
-        {
-            EditorGUILayout.HelpBox("No preset selected.", MessageType.Info);
-            return;
-        }
-
-        _favoriteScroll = EditorGUILayout.BeginScrollView(_favoriteScroll);
-
-        _serializedObject.Update();
-        EditorGUILayout.PropertyField(_favoriteScenesProp, true);
-        _serializedObject.ApplyModifiedProperties();
-
-        EditorGUILayout.EndScrollView();
-
-        if (GUI.changed)
-        {
-            EditorUtility.SetDirty(_current);
-        }
-    }
-
-    void CreateNewPreset()
-    {
-        string path = EditorUtility.SaveFilePanelInProject(
-            "Create FavoriteSceneSettings",
-            "FavoriteSceneSettings",
-            "asset",
-            ""
-        );
-
-        if (string.IsNullOrEmpty(path)) return;
-
-        var asset = CreateInstance<FavoriteSceneSettings>();
-        AssetDatabase.CreateAsset(asset, path);
-        AssetDatabase.SaveAssets();
-
-        _current = asset;
-        FavoriteSceneSettingsProvider.SetCurrent(_current);
-        Bind();
     }
 }
 #endif
