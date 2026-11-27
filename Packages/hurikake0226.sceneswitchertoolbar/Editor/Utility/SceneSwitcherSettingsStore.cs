@@ -22,26 +22,15 @@ namespace SceneSwitcherToolbar
     {
         private const int FileVersion = 1;
         private const string FileName = "SceneSwitcherToolbar.json";
-        private const string PackagePath = "Packages/hurikake0226.sceneswitchertoolbar/package.json";
-        private static readonly string ProjectSettingsPath = Path.Combine("ProjectSettings", FileName);
+        private const string LegacyPackagePath = "Packages/hurikake0226.sceneswitchertoolbar/package.json";
         private static SceneSwitcherSettings _settings;
 
-        public static string FilePath => Path.GetRelativePath(ProjectRoot, StoragePath).Replace('\\', '/');
+        public static string FilePath => "UserSettings/" + FileName;
         public static string Error { get; private set; }
         public static SceneSwitcherSettings Current => _settings ??= Load();
 
         private static string ProjectRoot => Path.GetDirectoryName(Application.dataPath);
-
-        private static string StoragePath
-        {
-            get
-            {
-                var package = PackageInfo.FindForAssetPath(PackagePath);
-                return package?.source == PackageSource.Embedded
-                    ? Path.Combine(package.resolvedPath, "Settings~", FileName)
-                    : Path.Combine(ProjectRoot, ProjectSettingsPath);
-            }
-        }
+        private static string StoragePath => Path.Combine(ProjectRoot, FilePath);
 
         public static bool Update(Func<SceneSwitcherSettings, bool> edit)
         {
@@ -58,38 +47,28 @@ namespace SceneSwitcherToolbar
 
         private static SceneSwitcherSettings Load()
         {
-            string path = StoragePath;
-            string sourcePath = path;
+            string sourcePath = StoragePath;
             try
             {
-                string json = ReadIfExists(sourcePath);
-                string fallbackPath = Path.Combine(ProjectRoot, ProjectSettingsPath);
-                if (json == null && sourcePath != fallbackPath)
+                foreach (string path in GetReadPaths())
                 {
-                    sourcePath = fallbackPath;
-                    json = ReadIfExists(sourcePath);
+                    sourcePath = path;
+                    string json = ReadIfExists(path);
+                    if (json == null) continue;
+
+                    var settings = Deserialize(json);
+                    if (path != StoragePath)
+                        return MoveLegacySettings(path, settings);
+
+                    Error = null;
+                    return settings;
                 }
 
-                if (json == null)
-                {
-                    var migrated = new SceneSwitcherSettings { version = FileVersion };
-                    SceneDatabaseUtility.ImportLegacy(migrated);
-                    FavoriteSceneSettingsProvider.ImportLegacy(migrated);
-                    Write(path, migrated);
-                    return migrated;
-                }
-
-                var settings = JsonUtility.FromJson<SceneSwitcherSettings>(json);
-                if (settings == null || settings.version != FileVersion || settings.databases == null
-                    || settings.databases.Count == 0 || settings.databases.Any(database => database?.scenes == null)
-                    || settings.currentDatabase < 0 || settings.currentDatabase >= settings.databases.Count
-                    || settings.favoritePresets == null || settings.favoritePresets.Any(preset => preset?.favoriteScenes == null)
-                    || settings.currentFavoritePreset < -1 || settings.currentFavoritePreset >= settings.favoritePresets.Count)
-                    throw new FormatException("Invalid or unsupported Scene Switcher settings file.");
-
-                if (sourcePath != path) Write(path, settings);
-                else Error = null;
-                return settings;
+                var migrated = new SceneSwitcherSettings { version = FileVersion };
+                SceneDatabaseUtility.ImportLegacy(migrated);
+                FavoriteSceneSettingsProvider.ImportLegacy(migrated);
+                Write(StoragePath, migrated);
+                return migrated;
             }
             catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException
                 || exception is ArgumentException || exception is FormatException)
@@ -97,6 +76,50 @@ namespace SceneSwitcherToolbar
                 ReportError($"Could not read Scene Switcher settings at '{sourcePath}'. {exception.Message}");
                 return null;
             }
+        }
+
+        private static IEnumerable<string> GetReadPaths()
+        {
+            yield return StoragePath;
+
+            var package = PackageInfo.FindForAssetPath(LegacyPackagePath);
+            if (package?.source == PackageSource.Embedded)
+                yield return Path.Combine(package.resolvedPath, "Settings~", FileName);
+
+            yield return Path.Combine(ProjectRoot, "ProjectSettings", FileName);
+        }
+
+        private static SceneSwitcherSettings Deserialize(string json)
+        {
+            var settings = JsonUtility.FromJson<SceneSwitcherSettings>(json);
+            if (settings == null || settings.version != FileVersion || settings.databases == null
+                || settings.databases.Count == 0 || settings.databases.Any(database => database?.scenes == null)
+                || settings.currentDatabase < 0 || settings.currentDatabase >= settings.databases.Count
+                || settings.favoritePresets == null || settings.favoritePresets.Any(preset => preset?.favoriteScenes == null)
+                || settings.currentFavoritePreset < -1 || settings.currentFavoritePreset >= settings.favoritePresets.Count)
+                throw new FormatException("Invalid or unsupported Scene Switcher settings file.");
+
+            return settings;
+        }
+
+        private static SceneSwitcherSettings MoveLegacySettings(string sourcePath, SceneSwitcherSettings settings)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(StoragePath));
+                File.Move(sourcePath, StoragePath);
+                Error = null;
+            }
+            catch (IOException) when (File.Exists(StoragePath))
+            {
+                return Load();
+            }
+            catch (Exception exception) when (exception is IOException || exception is UnauthorizedAccessException)
+            {
+                ReportError($"Could not move Scene Switcher settings from '{sourcePath}' to '{StoragePath}'. {exception.Message}");
+            }
+
+            return settings;
         }
 
         private static string ReadIfExists(string path)
